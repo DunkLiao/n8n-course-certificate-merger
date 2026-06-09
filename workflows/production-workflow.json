@@ -1,0 +1,165 @@
+{
+  "name": "課程合併工具 — 正式用",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "course-merge",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "id": "webhook-trigger",
+      "name": "Webhook觸發器"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://pdfspark.dev/api/v1/pdf/from-url",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ url: $json.body.courseUrl, options: { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }, waitForTimeout: 3000 } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        140
+      ],
+      "id": "pdfspark",
+      "name": "網頁轉PDF"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        580,
+        300
+      ],
+      "id": "merge-node",
+      "name": "合併資料"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== 不需要任何外部模組！只用 Node.js 內建的 Buffer =====\n\n// 1. 取得所有 binary keys\nconst allBinary = $input.first().binary || {};\nconst allKeys = Object.keys(allBinary);\n\n// 2. 區分：PDFSpark 回傳的 key 是 'data'，另一個是完課證書\nconst courseKey = allKeys.find(k => k === 'data') || allKeys[1];\nconst certKey = allKeys.find(k => k !== 'data') || allKeys[0];\n\nif (!certKey || !courseKey) {\n  throw new Error(\n    `Binary keys 偵測異常：[${allKeys.join(', ')}]\\n` +\n    '請確認 Merge 節點的 Input 1 和 Input 2 都有資料。'\n  );\n}\n\n// 3. 讀取 binary 並轉 base64\nconst certBuffer = await this.helpers.getBinaryDataBuffer(0, certKey);\nconst courseBuffer = await this.helpers.getBinaryDataBuffer(0, courseKey);\n\nreturn {\n  json: {\n    certBase64: certBuffer.toString('base64'),\n    courseBase64: courseBuffer.toString('base64')\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        300
+      ],
+      "id": "prepare-response",
+      "name": "準備回傳資料"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1140,
+        300
+      ],
+      "id": "respond-json",
+      "name": "回傳JSON"
+    }
+  ],
+  "connections": {
+    "Webhook觸發器": {
+      "main": [
+        [
+          {
+            "node": "網頁轉PDF",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "合併資料",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "網頁轉PDF": {
+      "main": [
+        [
+          {
+            "node": "合併資料",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合併資料": {
+      "main": [
+        [
+          {
+            "node": "準備回傳資料",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "準備回傳資料": {
+      "main": [
+        [
+          {
+            "node": "回傳JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

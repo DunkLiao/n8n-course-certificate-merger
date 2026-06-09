@@ -1,0 +1,142 @@
+{
+  "name": "課程合併工具 — 測試用",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "課程完課證書合併工具（測試）",
+        "formDescription": "輸入課程網址並上傳完課證書 PDF。\n合併完成後，請到「準備回傳資料」節點 Output → JSON 分頁查看結果。",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "課程網址",
+              "fieldType": "text",
+              "placeholder": "https://example.com/course/123",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "完課證書",
+              "fieldType": "file",
+              "acceptFileTypes": ".pdf",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        300
+      ],
+      "id": "form-trigger",
+      "name": "測試表單"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://pdfspark.dev/api/v1/pdf/from-url",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ url: $json['課程網址'], options: { format: 'A4', printBackground: true, margin: { top: '10mm', bottom: '10mm', left: '10mm', right: '10mm' }, waitForTimeout: 3000 } }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        140
+      ],
+      "id": "pdfspark",
+      "name": "網頁轉PDF"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        580,
+        300
+      ],
+      "id": "merge-node",
+      "name": "合併資料"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== 不需要任何外部模組！只用 Node.js 內建的 Buffer =====\n\n// 1. 取得所有 binary keys\nconst allBinary = $input.first().binary || {};\nconst allKeys = Object.keys(allBinary);\n\n// 2. 區分：PDFSpark 回傳的 key 是 'data'，另一個是完課證書\nconst courseKey = allKeys.find(k => k === 'data') || allKeys[1];\nconst certKey = allKeys.find(k => k !== 'data') || allKeys[0];\n\nif (!certKey || !courseKey) {\n  throw new Error(\n    `Binary keys 偵測異常：[${allKeys.join(', ')}]\\n` +\n    '請確認 Merge 節點的 Input 1 和 Input 2 都有資料。'\n  );\n}\n\n// 3. 讀取 binary 並轉 base64\nconst certBuffer = await this.helpers.getBinaryDataBuffer(0, certKey);\nconst courseBuffer = await this.helpers.getBinaryDataBuffer(0, courseKey);\n\nreturn {\n  json: {\n    message: '✅ 兩份 PDF 皆已取得！可供瀏覽器端合併。',\n    certFileName: allBinary[certKey]?.fileName || 'certificate.pdf',\n    courseFileName: allBinary[courseKey]?.fileName || 'course.pdf',\n    certSizeKB: Math.round(certBuffer.length / 1024),\n    courseSizeKB: Math.round(courseBuffer.length / 1024),\n    certBase64: certBuffer.toString('base64'),\n    courseBase64: courseBuffer.toString('base64')\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        300
+      ],
+      "id": "prepare-response",
+      "name": "準備回傳資料"
+    }
+  ],
+  "connections": {
+    "測試表單": {
+      "main": [
+        [
+          {
+            "node": "網頁轉PDF",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "合併資料",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "網頁轉PDF": {
+      "main": [
+        [
+          {
+            "node": "合併資料",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合併資料": {
+      "main": [
+        [
+          {
+            "node": "準備回傳資料",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>課程完課證書合併工具</title>
+
+  <!-- ✅ pdf-lib 從 CDN 載入，在瀏覽器端合併 PDF -->
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh; display: flex; align-items: center;
+      justify-content: center; padding: 20px;
+    }
+    .card {
+      background: #fff; border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      padding: 40px; max-width: 520px; width: 100%;
+    }
+    h1 {
+      font-size: 1.5rem; color: #1a1a2e;
+      margin-bottom: 8px; text-align: center;
+    }
+    .subtitle {
+      color: #666; text-align: center; margin-bottom: 28px;
+      font-size: 0.9rem; line-height: 1.5;
+    }
+    label {
+      display: block; font-weight: 600;
+      color: #333; margin-bottom: 6px;
+    }
+    input[type="url"], input[type="file"] {
+      width: 100%; padding: 12px 16px;
+      border: 2px solid #e0e0e0; border-radius: 10px;
+      font-size: 1rem; transition: border-color 0.3s;
+      margin-bottom: 20px;
+    }
+    input:focus { outline: none; border-color: #667eea; }
+    input[type="file"] {
+      padding: 10px; cursor: pointer; background: #f8f9fa;
+    }
+    button {
+      width: 100%; padding: 14px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #fff; border: none; border-radius: 10px;
+      font-size: 1.1rem; font-weight: 600; cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(102,126,234,0.4);
+    }
+    button:active { transform: translateY(0); }
+    button:disabled {
+      opacity: 0.6; cursor: wait; transform: none;
+    }
+    .status {
+      text-align: center; margin-top: 16px; padding: 12px;
+      border-radius: 8px; display: none; font-size: 0.95rem;
+      line-height: 1.6;
+    }
+    .status.loading { display: block; background: #e8f0fe; color: #1967d2; }
+    .status.success { display: block; background: #e6f4ea; color: #137333; }
+    .status.error   { display: block; background: #fce8e6; color: #c5221f; }
+    .progress-bar {
+      width: 100%; height: 6px; background: #e0e0e0;
+      border-radius: 3px; margin-top: 10px;
+      overflow: hidden; display: none;
+    }
+    .progress-bar.active { display: block; }
+    .progress-bar-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, #667eea, #764ba2);
+      border-radius: 3px; transition: width 0.5s ease;
+    }
+    .footer {
+      text-align: center; margin-top: 24px; padding-top: 16px;
+      border-top: 1px solid #eee; color: #999; font-size: 0.8rem;
+    }
+    .footer a { color: #667eea; text-decoration: none; }
+    .footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>📄 課程完課證書合併工具</h1>
+    <p class="subtitle">
+      輸入課程網址並上傳完課證書 PDF，<br>
+      系統將自動擷取課程頁面並合併為單一 PDF。
+    </p>
+
+    <form id="mergeForm">
+      <label for="courseUrl">🔗 課程網址</label>
+      <input type="url" id="courseUrl" name="courseUrl"
+             placeholder="https://example.com/course/123" required>
+
+      <label for="certificate">📎 完課證書 (PDF)</label>
+      <input type="file" id="certificate" name="certificate"
+             accept=".pdf" required>
+
+      <button type="submit" id="submitBtn">🚀 開始合併並下載</button>
+    </form>
+
+    <div id="status" class="status"></div>
+    <div id="progressBar" class="progress-bar">
+      <div id="progressFill" class="progress-bar-fill"></div>
+    </div>
+
+    <div class="footer">
+      Powered by <a href="https://n8n.io/" target="_blank">n8n</a> +
+      <a href="https://pdfspark.dev/" target="_blank">PDFSpark</a> +
+      <a href="https://pdf-lib.js.org/" target="_blank">pdf-lib</a>
+    </div>
+  </div>
+
+  <script>
+    // ============================================================
+    // ⚠️ 請將下方 URL 替換為你的 n8n Webhook Production URL
+    // 格式：https://你的n8n網域/webhook/course-merge
+    // ============================================================
+    const WEBHOOK_URL = 'https://YOUR_N8N_DOMAIN/webhook/course-merge';
+
+    const form = document.getElementById('mergeForm');
+    const btn = document.getElementById('submitBtn');
+    const status = document.getElementById('status');
+    const progressBar = document.getElementById('progressBar');
+    const progressFill = document.getElementById('progressFill');
+
+    function setProgress(percent, text) {
+      progressBar.className = 'progress-bar active';
+      progressFill.style.width = percent + '%';
+      if (text) {
+        status.className = 'status loading';
+        status.textContent = text;
+      }
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const urlVal = document.getElementById('courseUrl').value;
+      const fileInput = document.getElementById('certificate');
+      if (!urlVal || !fileInput.files[0]) return;
+
+      btn.disabled = true;
+      btn.textContent = '⏳ 處理中，請稍候...';
+
+      try {
+        // ===== Step 1: 上傳到 n8n Webhook =====
+        setProgress(10, '📤 正在上傳資料到伺服器...');
+
+        const formData = new FormData();
+        formData.append('courseUrl', urlVal);
+        formData.append('certificate', fileInput.files[0]);
+
+        const resp = await fetch(WEBHOOK_URL, {
+          method: 'POST',
+          body: formData
+        });
+
+        if (!resp.ok) {
+          throw new Error(`伺服器回應 ${resp.status}: ${resp.statusText}`);
+        }
+
+        setProgress(50, '📥 正在接收 PDF 資料...');
+        const data = await resp.json();
+
+        if (!data.certBase64 || !data.courseBase64) {
+          throw new Error('伺服器未回傳有效的 PDF 資料');
+        }
+
+        // ===== Step 2: 瀏覽器端合併 PDF =====
+        setProgress(70, '🔄 正在合併 PDF...');
+
+        const { PDFDocument } = PDFLib;
+
+        // Base64 → Uint8Array
+        const certBytes = Uint8Array.from(
+          atob(data.certBase64), c => c.charCodeAt(0)
+        );
+        const courseBytes = Uint8Array.from(
+          atob(data.courseBase64), c => c.charCodeAt(0)
+        );
+
+        // 建立合併文件
+        const mergedPdf = await PDFDocument.create();
+
+        // 先放完課證書
+        const certDoc = await PDFDocument.load(certBytes);
+        const certPages = await mergedPdf.copyPages(
+          certDoc, certDoc.getPageIndices()
+        );
+        certPages.forEach(page => mergedPdf.addPage(page));
+
+        // 再放課程內容
+        const courseDoc = await PDFDocument.load(courseBytes);
+        const coursePages = await mergedPdf.copyPages(
+          courseDoc, courseDoc.getPageIndices()
+        );
+        coursePages.forEach(page => mergedPdf.addPage(page));
+
+        setProgress(90, '💾 正在產生下載檔案...');
+
+        // ===== Step 3: 觸發下載 =====
+        const mergedBytes = await mergedPdf.save();
+        const blob = new Blob([mergedBytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'course_with_certificate.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+
+        // ===== 完成 =====
+        setProgress(100, '');
+        const totalPages = certDoc.getPageCount() + courseDoc.getPageCount();
+        status.className = 'status success';
+        status.innerHTML =
+          `✅ 合併完成！PDF 已開始下載。<br>` +
+          `📋 完課證書 ${certDoc.getPageCount()} 頁 ` +
+          `+ 課程內容 ${courseDoc.getPageCount()} 頁 ` +
+          `= 共 ${totalPages} 頁`;
+
+      } catch (err) {
+        status.className = 'status error';
+        status.textContent = '❌ 發生錯誤：' + err.message;
+        progressBar.className = 'progress-bar';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🚀 開始合併並下載';
+      }
+    });
+  </script>
+</body>
+</html>
